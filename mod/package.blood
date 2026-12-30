@@ -1,0 +1,9 @@
+Package {
+    name: "peaceful_hunger"
+    caps: []
+    unloaded: ["marrow.blood"]
+    deps: [
+        Dep { name: "marrow", caps: [] },
+        Dep { name: "ai", caps: [] },
+    ]
+}

@@ -1,0 +1,87 @@
+namespace peaceful_hunger
+
+test "defaults match the 2.2.0 file and invalid settings fall back independently" {
+    assert parse_settings("3", "false") == Settings {}
+    assert parse_settings("0", "true") == Settings { difficulty: 0u8, peaceful_regen: true }
+    assert parse_settings("1", "no") == Settings { difficulty: 1u8 }
+    assert parse_settings("2", "true") == Settings { difficulty: 2u8, peaceful_regen: true }
+    assert parse_settings("4", "true") == Settings { peaceful_regen: true }
+    assert parse_settings("", "") == Settings {}
+}
+
+test "hunger level determines the food cost and health cutoff" {
+    let thresholds = [10.0f32, 10.0f32, 1.0f32, 0.0f32]
+    for d in 0u8..4u8 {
+        assert starvation_threshold(d) == thresholds[d.to_u64()]
+        assert food_delta(d) == (if d > 0u8 { -1i32 } else { 0i32 })
+    }
+    assert !unsaturated(1u32, 0.1f32)
+    assert !unsaturated(0u32, 0.0f32)
+    assert unsaturated(20u32, 0.0f32)
+}
+
+test "the exhaustion boundary is strict" {
+    assert !exhaustion_due(-1.0f32)
+    assert !exhaustion_due(4.0f32)
+    assert exhaustion_due(4.000001f32)
+    assert exhaustion_due(40.0f32)
+    assert !exhaustion_due(std.f32.from_bits(0x7F80_0000u32))
+    assert !exhaustion_due(std.f32.from_bits(0x7FC0_0000u32))
+}
+
+test "food, death and invulnerability at the damage boundary" {
+    let elapsed = 79u8
+    assert !starvation_due(mut elapsed, false, true, 5.0f32, 0.0f32)
+    assert elapsed == 0u8
+    for _ in 0u8..79u8 {
+        assert !starvation_due(mut elapsed, true, true, 1.0f32, 0.0f32)
+    }
+    assert elapsed == 79u8
+    assert !starvation_due(mut elapsed, true, false, 1.0f32, 0.0f32)
+    assert elapsed == 0u8
+    elapsed = 79u8
+    assert !starvation_due(mut elapsed, true, true, 0.0f32, 0.0f32)
+    assert elapsed == 0u8
+}
+
+@budget(max_heap_allocs: 0)
+priv fn hunger_cycle(difficulty: u8, health: f32) -> u32 {
+    let threshold = starvation_threshold(difficulty)
+    let hits = 0u32
+    let elapsed = 0u8
+    for _ in 0u32..241u32 {
+        if starvation_due(mut elapsed, true, true, health, threshold) {
+            hits += 1u32
+        }
+    }
+    hits
+}
+
+test "the starvation cutoff applies before a full point of damage" {
+    assert hunger_cycle(1u8, 10.0f32) == 0u32
+    assert hunger_cycle(1u8, 10.5f32) == 3u32
+    assert hunger_cycle(2u8, 1.0f32) == 0u32
+    assert hunger_cycle(2u8, 1.5f32) == 3u32
+    assert hunger_cycle(3u8, 0.5f32) == 3u32
+    assert hunger_cycle(3u8, 0.0f32) == 0u32
+}
+
+test "variable-length starvation bouts match an independent tick count" (seed: u64) {
+    let difficulty = (seed % 4u64).to_u8()
+    let clock = 0u8
+    let random = seed
+    for _ in 0u32..16u32 {
+        random = random.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+        let length = (random >> 56u64) + 1u64
+        let health = ((random >> 36u64) % 41u64).to_f32() * 0.5f32
+        let immune = ((random >> 32u64) & 1u64) == 1u64
+        let harms = health > 10.0f32 || (difficulty == 2u8 && health > 1.0f32)
+            || (difficulty == 3u8 && health > 0.0f32)
+        for n in 1u64..(length + 1u64) {
+            let hit = starvation_due(mut clock, true, !immune, health, starvation_threshold(difficulty))
+            assert hit == (!immune && harms && n % 80u64 == 0u64)
+        }
+        assert !starvation_due(mut clock, false, true, health, 0.0f32)
+        assert clock == 0u8
+    }
+}

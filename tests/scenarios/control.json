@@ -1,0 +1,37 @@
+{
+  "id": "hunger_control",
+  "mc_versions": ["26.4.1"],
+  "timeout_ms": 240000,
+  "strict_input": true,
+  "strict_logs": true,
+  "allow_log_patterns": ["Failed to fetch user properties", "Failed to fetch Realms feature flags", "MinecraftClientHttpException"],
+  "world": {"name": "hunger_control", "preset": "superflat", "mode": "survival", "cheats": true, "time": "noon", "weather": "clear", "difficulty": "peaceful"},
+  "steps": [
+    {"type": "wait", "ticks": 22},
+    {"type": "cmd", "text": "/gamerule minecraft:natural_health_regeneration false"},
+    {"type": "cmd", "text": "/effect give @p minecraft:hunger 3 255 true"},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 40},
+    {"type": "cmd", "text": "/execute if entity @p[nbt={foodLevel:20,foodSaturationLevel:0.0f}] run say ph-vanilla-initial"},
+    {"type": "cmd", "text": "/difficulty normal"},
+    {"type": "cmd", "text": "/effect give @p minecraft:hunger 4 255 true"},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 30},
+    {"type": "cmd", "text": "/execute if entity @p[nbt={foodLevel:0}] run say ph-vanilla-drain"},
+    {"type": "cmd", "text": "/difficulty peaceful"},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 8},
+    {"type": "cmd", "text": "/execute if entity @p[nbt={foodLevel:0}] run say ph-vanilla-off"},
+    {"type": "cmd", "text": "/gamerule minecraft:natural_health_regeneration true"},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 30},
+    {"type": "cmd", "text": "/execute unless entity @p[nbt={foodLevel:0}] unless entity @p[nbt={foodLevel:1}] unless entity @p[nbt={foodLevel:2}] run say ph-vanilla-refill"},
+    {"type": "screenshot", "save": "control.png", "non_blank": true}
+  ],
+  "assertions": [
+    {"type": "ring_counters", "dropped_commands": 0},
+    {"type": "logs_absent", "patterns": ["TRAP_", "CMD_EXEC_FAIL", "HOOK_REENTRY_SKIPPED", "[Marrow/peaceful-hunger ERROR]"]}
+  ]
+}

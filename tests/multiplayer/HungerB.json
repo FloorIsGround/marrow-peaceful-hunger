@@ -1,0 +1,13 @@
+{
+  "name": "HungerB",
+  "steps": [
+    {"type": "barrier", "name": "ready"},
+    {"type": "barrier", "name": "first-drain"},
+    {"type": "barrier", "name": "back"},
+    {"type": "barrier", "name": "returned"},
+    {"type": "screenshot", "file": "adventure.png"},
+    {"type": "barrier", "name": "done"}
+  ],
+  "forbid_logs": ["TRAP_", "CMD_EXEC_FAIL", "HOOK_REENTRY_SKIPPED", "[Marrow/peaceful-hunger ERROR]"],
+  "expect_shots": ["adventure.png"]
+}

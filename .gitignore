@@ -1,0 +1,9 @@
+/build/
+.blood/
+*.clot
+*.bmod
+*.marrow
+*.jar
+*.log
+/marrow.lock
+/generated_dispatch.blood

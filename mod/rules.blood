@@ -1,0 +1,57 @@
+namespace peaceful_hunger
+
+// Food difficulty is independent of the world's mob difficulty in 2.2.0.
+@derive(Copy, Eq)
+priv struct Settings {
+    difficulty: u8 = 3u8
+    peaceful_regen: bool = false
+}
+
+priv fn parse_settings(difficulty: str, regen: str) -> Settings {
+    let level = match difficulty {
+        "0" => 0u8,
+        "1" => 1u8,
+        "2" => 2u8,
+        _ => 3u8,
+    }
+    Settings { difficulty: level, peaceful_regen: regen == "true" }
+}
+
+// The game tests the current health before taking a point. Fractional
+// health can therefore end up slightly below the nominal cutoff.
+priv fn starvation_threshold(difficulty: u8) -> f32 {
+    match difficulty {
+        3u8 => 0.0f32,
+        2u8 => 1.0f32,
+        _ => 10.0f32,
+    }
+}
+
+priv fn food_delta(difficulty: u8) -> i32 {
+    if difficulty == 0u8 { 0i32 } else { -1i32 }
+}
+
+// Let the game spend all saturation, including the last fractional point.
+// Once empty, keep the same drain rule through world difficulty changes.
+priv fn unsaturated(food: u32, saturation: f32) -> bool {
+    food > 0u32 && saturation == 0.0f32
+}
+
+priv fn exhaustion_due(value: f32) -> bool {
+    value > 4.0f32 && value.is_finite()
+}
+
+// The timer advances on simulated ticks, including damage-immune ticks.
+// A meal or a new life starts a new interval.
+priv fn starvation_due(mut elapsed: u8, empty: bool, vulnerable: bool, hp: f32, threshold: f32) -> bool {
+    if !empty || !(hp > 0.0f32) {
+        elapsed = 0u8
+        return false
+    }
+    if elapsed < 79u8 {
+        elapsed += 1u8
+        return false
+    }
+    elapsed = 0u8
+    vulnerable && hp > threshold && hp.is_finite()
+}

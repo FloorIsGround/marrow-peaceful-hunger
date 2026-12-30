@@ -1,0 +1,34 @@
+{
+  "id": "hunger_easy",
+  "mc_versions": ["26.4.1"],
+  "timeout_ms": 240000,
+  "strict_input": true,
+  "strict_logs": true,
+  "allow_log_patterns": ["Failed to fetch user properties", "Failed to fetch Realms feature flags", "MinecraftClientHttpException"],
+  "world": {"name": "hunger_easy", "preset": "superflat", "mode": "survival", "cheats": true, "time": "noon", "weather": "clear", "difficulty": "peaceful"},
+  "steps": [
+    {"type": "wait", "ticks": 20},
+    {"type": "cmd", "text": "/effect give @p minecraft:hunger 5 255 true"},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 40},
+    {"type": "cmd", "text": "/damage @p 9 minecraft:generic"},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 30},
+    {"type": "cmd", "text": "/execute if entity @p[nbt={foodLevel:0,Health:10.0f}] run say ph-ten-left"},
+    {"type": "cmd", "text": "/difficulty hard"},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 40},
+    {"type": "wait", "ticks": 5},
+    {"type": "cmd", "text": "/execute if entity @p[nbt={foodLevel:0,Health:10.0f}] run say ph-still-ten"},
+    {"type": "screenshot", "save": "easy.png", "non_blank": true}
+  ],
+  "assertions": [
+    {"type": "ring_counters", "dropped_commands": 0},
+    {"type": "logs_absent", "patterns": ["TRAP_", "CMD_EXEC_FAIL", "HOOK_REENTRY_SKIPPED", "[Marrow/peaceful-hunger ERROR]"]}
+  ]
+}

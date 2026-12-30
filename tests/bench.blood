@@ -1,0 +1,67 @@
+namespace peaceful_hunger
+
+// One synthetic player throughout a 320-tick sequence. Compare the decisions
+// to spend exhaustion, lose food and take damage. No host or world calls.
+priv fn policy_trace(seed: u64) -> u64 {
+    let level = (seed % 4u64).to_u8()
+    let elapsed = 0u8
+    let score = 0u64
+    for t in 0u64..320u64 {
+        let food = if t < 80u64 { 12u32 } else { 0u32 }
+        let sat = if t < 40u64 { 0.5f32 } else { 0.0f32 }
+        let ex = ((t + seed) % 9u64).to_f32()
+        if unsaturated(food, sat) && exhaustion_due(ex) {
+            score += if food_delta(level) == -1i32 { 101u64 } else { 1u64 }
+        }
+        let hp = ((t + seed) % 24u64 + 1u64).to_f32() / 2.0f32
+        if starvation_due(mut elapsed, food == 0u32, true, hp, starvation_threshold(level)) {
+            score += t * 10000u64
+        }
+    }
+    score
+}
+
+priv fn reference_trace(seed: u64) -> u64 {
+    let levels = [10.0f32, 10.0f32, 1.0f32, 0.0f32]
+    let level = seed % 4u64
+    let score = 0u64
+    for t in 0u64..320u64 {
+        let food = if t < 80u64 { 12u32 } else { 0u32 }
+        let sat = if t < 40u64 { 0.5f32 } else { 0.0f32 }
+        let ex = ((t + seed) % 9u64).to_f32()
+        if food > 0u32 && sat == 0.0f32 && ex > 4.0f32 {
+            score += if level == 0u64 { 1u64 } else { 101u64 }
+        }
+        let hp = ((t + seed) % 24u64 + 1u64).to_f32() / 2.0f32
+        if food == 0u32 && (t + 1u64) % 80u64 == 0u64 && hp > levels[level] {
+            score += t * 10000u64
+        }
+    }
+    score
+}
+
+test "benchmark traces agree across the full input period" {
+    for seed in 0u64..72u64 {
+        assert policy_trace(seed) == reference_trace(seed)
+    }
+}
+
+pub fn bench_policy(mut b: std.perf.Bencher) -> u64 {
+    let sum = 0u64
+    let seed = 0u64
+    while b.step() {
+        sum = sum.wrapping_add(policy_trace(seed))
+        seed += 1u64
+    }
+    sum
+}
+
+pub fn bench_reference(mut b: std.perf.Bencher) -> u64 {
+    let sum = 0u64
+    let seed = 0u64
+    while b.step() {
+        sum = sum.wrapping_add(reference_trace(seed))
+        seed += 1u64
+    }
+    sum
+}

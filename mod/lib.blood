@@ -1,0 +1,173 @@
+namespace peaceful_hunger
+
+// Only session-local entity IDs and rule state live here. Slots and their
+// hunger masks belong to Marrow and are cleared on disconnect / unload.
+@derive(Copy)
+priv struct Player {
+    id: u32
+    mask: Option<u32> = .None
+    elapsed: u8 = 0u8
+}
+
+priv struct Session {
+    settings: Settings
+    players: Vec<Player>
+    seeded: bool = false
+}
+
+priv fn read_settings() -> Settings needs { marrow.Core } {
+    let level = marrow.Core.cfg_get_str("peaceful-hunger.hunger_difficulty", "3")
+    let regen = marrow.Core.cfg_get_str("peaceful-hunger.natural_regen_in_peaceful", "false")
+    if level != "0" && level != "1" && level != "2" && level != "3" {
+        marrow.Core.log(.Warn, "Invalid hunger_difficulty. Using 3 (Hard).")
+    }
+    if regen != "true" && regen != "false" {
+        marrow.Core.log(.Warn, "Invalid natural_regen_in_peaceful. Using false.")
+    }
+    parse_settings(level, regen)
+}
+
+priv fn describe(cfg: Settings) needs { marrow.Core } {
+    marrow.Core.log(.Info, "Hunger difficulty ${cfg.difficulty}, Peaceful regeneration ${cfg.peaceful_regen}")
+}
+
+priv fn session() -> Option<marrow.StateLease<Session>> needs { marrow.Core } {
+    match marrow.state_try_claim_server<Session>() {
+        .Ready { lease } => .Some(move lease),
+        .Busy => .None,
+        .Missing => marrow.state_init_domain<Session>(marrow.STATE_DOMAIN_SERVER, Session {
+            settings: read_settings()
+            players: Vec.new<Player>()
+        }),
+    }
+}
+
+priv fn set_mask(mut player: Player, mask: u32) -> bool needs { marrow.WorldWrite } {
+    if player.mask == .Some(mask) { return true }
+    if !marrow.WorldWrite.player_set_hunger_rules_off(player.id, mask) { return false }
+    player.mask = .Some(mask)
+    true
+}
+
+priv fn base_mask(settings: Settings) -> u32 {
+    if settings.peaceful_regen { 0u32 } else { marrow.HUNGER_RULE_PEACEFUL }
+}
+
+priv fn remove_player(mut st: Session, id: u32) -> u8 {
+    for i in 0u64..st.players.len() {
+        if st.players[i].id == id {
+            let previous = st.players.swap_remove(i) ?? Player { id }
+            return previous.elapsed
+        }
+    }
+    0u8
+}
+
+priv fn register(mut st: Session, id: u32, elapsed: u8) needs { marrow.WorldWrite } {
+    if id == 0u32 { return }
+    for p in st.players {
+        if p.id == id { return }
+    }
+    let player = Player { id, elapsed }
+    let _ = set_mask(mut player, base_mask(st.settings))
+    st.players.push(player)
+}
+
+pub fn on_world_load() needs { marrow.Core } {
+    marrow.state_drop_server<Session>()
+    if session() is .Some(lease) {
+        describe(lease.value.settings)
+        marrow.state_release<Session>(move lease)
+    }
+}
+
+pub fn on_player_join() needs { marrow.Core, marrow.WorldWrite } {
+    let .Some(lease) = session() else { return }
+    register(mut lease.value, marrow.Core.event_context().player_id, 0u8)
+    marrow.state_release<Session>(move lease)
+}
+
+pub fn on_player_leave() needs { marrow.Core } {
+    let .Ready { lease } = marrow.state_try_claim_server<Session>() else { return }
+    let _ = remove_player(mut lease.value, marrow.Core.event_context().player_id)
+    marrow.state_release<Session>(move lease)
+}
+
+pub fn on_player_respawn(ev: marrow.PlayerRespawnEvent) needs { marrow.Core, marrow.WorldWrite } {
+    let .Some(lease) = session() else { return }
+    // A live return from the End replaces the entity without starting a new life.
+    let elapsed = remove_player(mut lease.value, ev.old_player_id)
+    register(mut lease.value, ev.player_id, if ev.alive { elapsed } else { 0u8 })
+    marrow.state_release<Session>(move lease)
+}
+
+pub fn on_config_reload() needs { marrow.Core } {
+    let .Ready { lease } = marrow.state_try_claim_server<Session>() else { return }
+    let cfg = read_settings()
+    if cfg != lease.value.settings {
+        describe(cfg)
+        lease.value.settings = cfg
+    }
+    marrow.state_release<Session>(move lease)
+}
+
+pub fn on_shutdown() needs { marrow.Core } {
+    marrow.state_drop_server<Session>()
+}
+
+// Reconcile players already online when a pack is mounted. After that the
+// player lifecycle hooks maintain the list, including entity ID reuse.
+priv fn seed(mut st: Session) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let ids: [u32; 1024] = [0u32; 1024]
+    let count = marrow.WorldRead.player_list(mut ids)
+    for i in 0u64..count.to_u64() { register(mut st, ids[i], 0u8) }
+    st.seeded = true
+}
+
+priv fn step_player(mut player: Player, difficulty: u8, base: u32) needs { marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(v) = marrow.WorldRead.player_vitals(player.id) else { return }
+    let living = v.health > 0.0f32 && (v.flags & marrow.PLAYER_FLAG_DEAD) == 0u32
+    let vulnerable = living && (v.flags & marrow.PLAYER_FLAG_INVULNERABLE) == 0u32
+        && (v.game_mode == marrow.GAME_MODE_SURVIVAL || v.game_mode == marrow.GAME_MODE_ADVENTURE)
+    let drain = vulnerable && unsaturated(v.food, v.saturation)
+    // Keep one clock per empty bar across difficulty switches. A change to
+    // Hard can otherwise let vanilla hit below the cutoff before this hook.
+    let starve = living && v.food == 0u32
+    let mask = base
+    if drain { mask = mask | marrow.HUNGER_RULE_DRAIN }
+    if starve { mask = mask | marrow.HUNGER_RULE_STARVE }
+    if !set_mask(mut player, mask) { return }
+
+    // Only pay one exhaustion quantum per simulation tick. Add deltas so a
+    // concurrent meal, saturation effect or exhaustion source isn't replaced.
+    if drain {
+        let ex = marrow.WorldRead.player_exhaustion(player.id) ?? 0.0f32
+        if exhaustion_due(ex) {
+            let cost = food_delta(difficulty)
+            let _ = marrow.WorldWrite.player_set_food(player.id, cost, 0.0f32, -4.0f32,
+                marrow.FOOD_MASK_ADD | marrow.FOOD_MASK_FOOD | marrow.FOOD_MASK_EXHAUSTION)
+        }
+    }
+    if starvation_due(mut player.elapsed, starve, vulnerable, v.health, starvation_threshold(difficulty)) {
+        // Queue the hit so other mods can receive the regular damage hooks.
+        let _ = marrow.WorldWrite.apply_damage(marrow.player_entity(player.id),
+            marrow.damage_type_hash("minecraft:starve"), 1.0f32, ai.ENTITY_NULL)
+    }
+}
+
+priv fn advance(mut st: Session) needs { marrow.WorldRead, marrow.WorldWrite } {
+    if !st.seeded { seed(mut st) }
+    if st.players.len() == 0u64 { return }
+    let base = base_mask(st.settings)
+    let .Some(clock) = marrow.WorldRead.server_tick_state() else { return }
+    if !clock.runs_normally { return }
+    for i in 0u64..st.players.len() {
+        step_player(mut st.players[i], st.settings.difficulty, base)
+    }
+}
+
+pub fn on_server_tick() needs { marrow.Core, marrow.WorldRead, marrow.WorldWrite } {
+    let .Some(lease) = session() else { return }
+    advance(mut lease.value)
+    marrow.state_release<Session>(move lease)
+}

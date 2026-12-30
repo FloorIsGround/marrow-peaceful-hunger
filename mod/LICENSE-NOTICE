@@ -1,0 +1,14 @@
+Peaceful Hunger for Marrow is an unofficial, independently written port of
+Peaceful Hunger by Jason13 (jason13official). The new Blood implementation is
+released under the Unlicense in LICENSE. No upstream code or artwork is bundled.
+
+Reference release: Forge 1.20.1, version 2.2.0
+https://www.curseforge.com/minecraft/mc-mods/peaceful-hunger/files/7108487
+
+The project's published license and the file's license metadata name the
+Unlicense. The full text in LICENSE also reproduces the project's notice.
+https://www.curseforge.com/minecraft/mc-mods/peaceful-hunger/license
+https://github.com/Mods-For-Lupin-OLD/Peaceful-Hunger/blob/1d82299b0aed737cb4bab9f72c5817ea93917c1d/LICENSE
+
+The reference file embeds a separate CC0 1.0 Universal notice. Its text is
+preserved in LICENSE-UPSTREAM-CC0.

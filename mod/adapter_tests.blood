@@ -1,0 +1,336 @@
+namespace peaceful_hunger
+
+priv fn test_world(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, level: u8) {
+    let info = marrow.world_info_empty()
+    info.difficulty = level
+    marrow.sim_set_world_info(s, 0i32, info)
+}
+
+priv fn test_player(s: std.sync.Shared<std.sync.Mutex<marrow.SimState>>, id: u32, food: u32, sat: f32, hp: f32) {
+    let _ = marrow.sim_add_player(s, id, 0i32, marrow.Vec3d { x: 0.0f64, y: 60.0f64, z: 0.0f64 })
+    let v = marrow.player_vitals_empty()
+    v.game_mode = marrow.GAME_MODE_SURVIVAL
+    v.health = hp
+    v.max_health = 20.0f32
+    v.food = food
+    v.saturation = sat
+    marrow.sim_set_player_vitals(s, id, .Some(v))
+    provide { marrow.SimHost(s) } {
+        assert marrow.WorldWrite.player_set_health(id, hp)
+    }
+    marrow.sim_set_event_context(s, marrow.EventContext { player_id: id, ..marrow.event_context_empty() })
+}
+
+priv fn health(id: u32) -> f32 needs { marrow.WorldRead } {
+    let .Some(v) = marrow.WorldRead.player_vitals(id) else { return -1.0f32 }
+    v.health
+}
+
+test "join and duplicate delivery preserve saturation and spend only excess exhaustion" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    test_world(s, 0u8)
+    test_player(s, 7u32, 20u32, 0.25f32, 20.0f32)
+    provide { marrow.SimHost(s) } {
+        on_world_load()
+        on_player_join()
+        on_player_join()
+        defer on_shutdown()
+        marrow.sim_set_player_exhaustion(s, 7u32, .Some(9.5f32))
+        on_server_tick()
+        assert marrow.sim_player_hunger_rules_off(s, 7u32) == marrow.HUNGER_RULE_PEACEFUL
+        assert marrow.WorldRead.player_exhaustion(7u32) == .Some(9.5f32)
+        let .Some(full) = marrow.WorldRead.player_vitals(7u32) else { assert false; return }
+        assert full.food == 20u32 && full.saturation == 0.25f32
+
+        // SimHost doesn't tick vanilla FoodData. Present the next drained snapshot.
+        assert marrow.WorldWrite.player_set_food(7u32, 20i32, 0.0f32, 4.0f32, marrow.FOOD_MASK_FIELDS)
+        on_server_tick()
+        assert marrow.WorldRead.player_exhaustion(7u32) == .Some(4.0f32)
+        assert marrow.sim_player_hunger_rules_off(s, 7u32) == (marrow.HUNGER_RULE_PEACEFUL | marrow.HUNGER_RULE_DRAIN)
+        marrow.sim_set_player_exhaustion(s, 7u32, .Some(9.5f32))
+        on_server_tick()
+        let .Some(after) = marrow.WorldRead.player_vitals(7u32) else { assert false; return }
+        assert after.food == 19u32 && after.saturation == 0.0f32
+        assert marrow.WorldRead.player_exhaustion(7u32) == .Some(5.5f32)
+        on_server_tick()
+        let .Some(next) = marrow.WorldRead.player_vitals(7u32) else { assert false; return }
+        assert next.food == 18u32
+        assert marrow.WorldRead.player_exhaustion(7u32) == .Some(1.5f32)
+        assert marrow.WorldWrite.player_set_food(7u32, 20i32, 6.0f32, 0.0f32, marrow.FOOD_MASK_FIELDS)
+        on_server_tick()
+        assert marrow.sim_player_hunger_rules_off(s, 7u32) == marrow.HUNGER_RULE_PEACEFUL
+    }
+}
+
+test "slot isolation, world difficulty switches and read-only game rules" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    let key = std.hash.xxh64("minecraft:natural_health_regeneration", 0u64)
+    marrow.sim_set_game_rule_bool(s, 0i32, key, .Some(false))
+    test_world(s, 0u8)
+    test_player(s, 42u32, 10u32, 0.0f32, 15.0f32)
+    provide { marrow.SimHost(s) } {
+        marrow.sim_set_active_mod_slot(s, 2u16)
+        assert marrow.WorldWrite.player_set_hunger_rules_off(42u32, marrow.HUNGER_RULE_HEAL)
+        assert marrow.WorldWrite.player_set_food_max(42u32, 32i32)
+        marrow.sim_set_active_mod_slot(s, 3u16)
+        marrow.sim_set_mod_slot_id(s, 3u16, "peaceful-hunger")
+        // Server tick must also handle a hot mount with a player already online.
+        on_server_tick()
+        assert marrow.sim_player_hunger_rules_off(s, 42u32) == (marrow.HUNGER_RULE_DRAIN | marrow.HUNGER_RULE_PEACEFUL | marrow.HUNGER_RULE_HEAL)
+        test_world(s, 3u8)
+        marrow.sim_set_player_exhaustion(s, 42u32, .Some(8.0f32))
+        on_server_tick()
+        on_server_tick()
+        assert marrow.WorldRead.player_exhaustion(42u32) == .Some(4.0f32)
+        let .Some(v) = marrow.WorldRead.player_vitals(42u32) else { assert false; return }
+        assert v.food == 9u32
+        assert marrow.WorldWrite.player_set_food(42u32, 10i32, 1.0f32, 0.0f32, marrow.FOOD_MASK_FIELDS)
+        on_server_tick()
+        assert marrow.sim_player_hunger_rules_off(s, 42u32) == (marrow.HUNGER_RULE_PEACEFUL | marrow.HUNGER_RULE_HEAL)
+        marrow.Save.cfg_set("natural_regen_in_peaceful", "true")
+        on_config_reload()
+        on_server_tick()
+        assert marrow.sim_player_hunger_rules_off(s, 42u32) == marrow.HUNGER_RULE_HEAL
+        assert marrow.WorldRead.game_rule_bool(0i32, key) == .Some(false)
+        assert marrow.sim_player_food_max(s, 42u32) == 32i32
+        assert marrow.WorldWrite.player_set_food(42u32, 10i32, 0.0f32, 0.0f32, marrow.FOOD_MASK_FIELDS)
+        test_world(s, 0u8)
+        on_server_tick()
+        assert marrow.sim_player_hunger_rules_off(s, 42u32) == (marrow.HUNGER_RULE_HEAL | marrow.HUNGER_RULE_DRAIN)
+        on_shutdown()
+        assert marrow.Core.state_handle_get_domain(marrow.STATE_DOMAIN_SERVER) == 0u64
+        std.sync.Shared.with_mutex<marrow.SimState, ()>(s, |mut st: marrow.SimState| {
+            let _ = marrow.sim_block_policy_clear_slot_locked(mut st.block_policy, 3u32)
+        })
+        assert marrow.sim_player_hunger_rules_off(s, 42u32) == marrow.HUNGER_RULE_HEAL
+    }
+}
+
+test "two independent starvation clocks and a meal with no direct health writes" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    test_world(s, 0u8)
+    test_player(s, 7u32, 0u32, 0.0f32, 2.0f32)
+    provide { marrow.SimHost(s) } {
+        on_player_join()
+        defer on_shutdown()
+        for _ in 0u32..15u32 { on_server_tick() }
+        test_player(s, 12u32, 0u32, 0.0f32, 9.0f32)
+        on_player_join()
+        for _ in 0u32..64u32 { on_server_tick() }
+        assert health(7u32) == 2.0f32
+        assert marrow.sim_player_hunger_rules_off(s, 7u32) == (marrow.HUNGER_RULE_PEACEFUL | marrow.HUNGER_RULE_STARVE)
+        on_server_tick()
+        assert health(7u32) == 1.0f32
+        assert marrow.WorldWrite.player_set_food(12u32, 5i32, 5.0f32, 0.0f32, marrow.FOOD_MASK_FIELDS)
+        for _ in 0u32..79u32 { on_server_tick() }
+        assert health(7u32) == 1.0f32
+        on_server_tick()
+        assert health(7u32) == 0.0f32
+        assert health(12u32) == 9.0f32
+        assert marrow.sim_player_hunger_rules_off(s, 12u32) == marrow.HUNGER_RULE_PEACEFUL
+    }
+}
+
+test "freeze does not bank ticks or spend exhaustion and a single step counts" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    test_world(s, 0u8)
+    test_player(s, 7u32, 0u32, 0.0f32, 9.0f32)
+    test_player(s, 8u32, 12u32, 0.0f32, 19.0f32)
+    provide { marrow.SimHost(s) } {
+        for _ in 0u32..79u32 { on_server_tick() }
+        defer on_shutdown()
+        marrow.sim_set_player_exhaustion(s, 8u32, .Some(6.0f32))
+        let clock = marrow.server_tick_state_default()
+        clock.frozen = true
+        clock.runs_normally = false
+        marrow.sim_set_server_tick_state(s, .Some(clock))
+        for _ in 0u32..160u32 { on_server_tick() }
+        marrow.sim_set_server_tick_state(s, .None)
+        on_server_tick()
+        assert health(7u32) == 9.0f32
+        assert marrow.WorldRead.player_exhaustion(8u32) == .Some(6.0f32)
+        clock.runs_normally = true
+        clock.stepping = true
+        marrow.sim_set_server_tick_state(s, .Some(clock))
+        on_server_tick()
+        assert health(7u32) == 8.0f32
+        assert marrow.WorldRead.player_exhaustion(8u32) == .Some(2.0f32)
+    }
+}
+
+test "creative, spectator, dead, unknown and invulnerable players are not charged" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    test_world(s, 0u8)
+    test_player(s, 6u32, 15u32, 0.0f32, 20.0f32)
+    marrow.sim_set_player_exhaustion(s, 6u32, .Some(7.0f32))
+    provide { marrow.SimHost(s) } {
+        on_player_join()
+        defer on_shutdown()
+        let .Some(v) = marrow.WorldRead.player_vitals(6u32) else { assert false; return }
+        for mode in [marrow.GAME_MODE_CREATIVE, marrow.GAME_MODE_SPECTATOR, marrow.GAME_MODE_UNKNOWN] {
+            v.game_mode = mode
+            v.food = 15u32
+            marrow.sim_set_player_vitals(s, 6u32, .Some(v))
+            on_server_tick()
+            v.food = 0u32
+            marrow.sim_set_player_vitals(s, 6u32, .Some(v))
+            for _ in 0u32..80u32 { on_server_tick() }
+        }
+        v.game_mode = marrow.GAME_MODE_ADVENTURE
+        v.food = 15u32
+        for flag in [marrow.PLAYER_FLAG_DEAD, marrow.PLAYER_FLAG_INVULNERABLE] {
+            v.flags = flag
+            marrow.sim_set_player_vitals(s, 6u32, .Some(v))
+            on_server_tick()
+        }
+        assert health(6u32) == 20.0f32
+        assert marrow.WorldRead.player_exhaustion(6u32) == .Some(7.0f32)
+        v.flags = 0u32
+        marrow.sim_set_player_vitals(s, 6u32, .Some(v))
+        on_server_tick()
+        assert marrow.WorldRead.player_exhaustion(6u32) == .Some(3.0f32)
+        let .Some(charged) = marrow.WorldRead.player_vitals(6u32) else { assert false; return }
+        assert charged.food == 14u32
+    }
+}
+
+test "respawn, leave, same-ID rejoin and a new world forget old timers" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    test_world(s, 0u8)
+    test_player(s, 8u32, 0u32, 0.0f32, 2.0f32)
+    provide { marrow.SimHost(s) } {
+        on_player_join()
+        defer on_shutdown()
+        for _ in 0u32..79u32 { on_server_tick() }
+        on_player_respawn(marrow.PlayerRespawnEvent { player_id: 8u32, old_player_id: 8u32, ..marrow.player_respawn_event_empty() })
+        for _ in 0u32..79u32 { on_server_tick() }
+        assert health(8u32) == 2.0f32
+        on_player_leave()
+        assert marrow.sim_disconnect_player(s, 8u32)
+        test_player(s, 8u32, 0u32, 0.0f32, 2.0f32)
+        on_player_join()
+        for _ in 0u32..79u32 { on_server_tick() }
+        assert health(8u32) == 2.0f32
+        on_world_load()
+        for _ in 0u32..79u32 { on_server_tick() }
+        assert health(8u32) == 2.0f32
+        on_server_tick()
+        assert health(8u32) == 1.0f32
+    }
+}
+
+test "the configured hunger difficulty also applies outside Peaceful" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    test_world(s, 2u8)
+    test_player(s, 9u32, 20u32, 0.0f32, 2.0f32)
+    marrow.sim_set_player_exhaustion(s, 9u32, .Some(5.0f32))
+    provide { marrow.SimHost(s) } {
+        marrow.sim_set_mod_slot_id(s, 0u16, "peaceful-hunger")
+        marrow.Save.cfg_set("hunger_difficulty", "0")
+        on_player_join()
+        defer on_shutdown()
+        on_server_tick()
+        let .Some(v) = marrow.WorldRead.player_vitals(9u32) else { assert false; return }
+        assert v.food == 20u32 && marrow.WorldRead.player_exhaustion(9u32) == .Some(1.0f32)
+        assert marrow.WorldWrite.player_set_food(9u32, 0i32, 0.0f32, 0.0f32, marrow.FOOD_MASK_FIELDS)
+        test_world(s, 3u8)
+        marrow.Save.cfg_set("hunger_difficulty", "1")
+        on_config_reload()
+        for _ in 0u32..160u32 { on_server_tick() }
+        assert health(9u32) == 2.0f32
+        marrow.Save.cfg_set("hunger_difficulty", "2")
+        on_config_reload()
+        for _ in 0u32..80u32 { on_server_tick() }
+        assert health(9u32) == 1.0f32
+    }
+}
+
+test "changing world difficulty on the 80th empty tick keeps the configured cutoff and cadence" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    test_world(s, 0u8)
+    test_player(s, 7u32, 0u32, 0.0f32, 11.0f32)
+    provide { marrow.SimHost(s) } {
+        marrow.sim_set_mod_slot_id(s, 0u16, "peaceful-hunger")
+        marrow.Save.cfg_set("hunger_difficulty", "1")
+        on_player_join()
+        defer on_shutdown()
+        for _ in 0u32..79u32 { on_server_tick() }
+        assert (marrow.sim_player_hunger_rules_off(s, 7u32) & marrow.HUNGER_RULE_STARVE) != 0u32
+        test_world(s, 3u8)
+        on_server_tick()
+        assert health(7u32) == 10.0f32
+        for _ in 0u32..79u32 { on_server_tick() }
+        test_world(s, 0u8)
+        on_server_tick()
+        for _ in 0u32..79u32 { on_server_tick() }
+        assert (marrow.sim_player_hunger_rules_off(s, 7u32) & marrow.HUNGER_RULE_STARVE) != 0u32
+        test_world(s, 3u8)
+        on_server_tick()
+        assert health(7u32) == 10.0f32
+        for _ in 0u32..79u32 { on_server_tick() }
+        marrow.Save.cfg_set("hunger_difficulty", "3")
+        on_config_reload()
+        on_server_tick()
+        assert health(7u32) == 9.0f32
+    }
+}
+
+test "a live entity replacement keeps the starvation interval" {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    test_world(s, 0u8)
+    test_player(s, 8u32, 0u32, 0.0f32, 6.0f32)
+    provide { marrow.SimHost(s) } {
+        on_player_join()
+        defer on_shutdown()
+        for _ in 0u32..79u32 { on_server_tick() }
+        assert marrow.sim_disconnect_player(s, 8u32)
+        test_player(s, 9u32, 0u32, 0.0f32, 6.0f32)
+        on_player_respawn(marrow.PlayerRespawnEvent {
+            player_id: 9u32, old_player_id: 8u32, alive: true,
+            ..marrow.player_respawn_event_empty()
+        })
+        on_server_tick()
+        assert health(9u32) == 5.0f32
+    }
+}
+
+test "mixed simulated inputs only spend an eligible exhaustion quantum" (seed: u64) {
+    let s = marrow.sim_new()
+    defer marrow.sim_close(move s)
+    test_player(s, 7u32, 20u32, 0.0f32, 20.0f32)
+    let random = seed
+    provide { marrow.SimHost(s) } {
+        marrow.sim_set_mod_slot_id(s, 0u16, "peaceful-hunger")
+        on_player_join()
+        defer on_shutdown()
+        for _ in 0u32..64u32 {
+            random = random.wrapping_mul(6364136223846793005u64).wrapping_add(1442695040888963407u64)
+            let difficulty = ((random >> 60u64) % 4u64).to_u8()
+            let world = ((random >> 54u64) % 4u64).to_u8()
+            let food = ((random >> 48u64) % 21u64).to_i32()
+            let sat = if (random & 4u64) == 0u64 && food > 0i32 { 0.25f32 } else { 0.0f32 }
+            let ex = ((random >> 40u64) % 49u64).to_f32() * 0.25f32
+            test_world(s, world)
+            marrow.Save.cfg_set("hunger_difficulty", "${difficulty}")
+            on_config_reload()
+            assert marrow.WorldWrite.player_set_food(7u32, food, sat, ex, marrow.FOOD_MASK_FIELDS)
+            on_server_tick()
+            let .Some(v) = marrow.WorldRead.player_vitals(7u32) else { assert false; return }
+            let due = ex > 4.0f32 && food > 0i32 && sat == 0.0f32
+            let spend = due && difficulty > 0u8
+            let expected = if due { ex - 4.0f32 } else { ex }
+            assert marrow.WorldRead.player_exhaustion(7u32) == .Some(expected)
+            assert v.food == (if spend { food - 1i32 } else { food }).to_u32()
+            assert v.saturation == sat && v.health == 20.0f32
+        }
+    }
+}
