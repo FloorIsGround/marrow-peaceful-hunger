@@ -1,0 +1,44 @@
+{
+  "repository": "FloorIsGround/marrow-peaceful-hunger",
+  "module": "mod",
+  "name": "Peaceful Hunger",
+  "id": "peaceful-hunger",
+  "version": "0.1.0",
+  "side": "server",
+  "install": "Server or single-player host",
+  "sdk": "^0.3.25",
+  "caps": [
+    "WorldRead",
+    "WorldWrite"
+  ],
+  "license": "Unlicense",
+  "definitions": {},
+  "upstream": "https://www.curseforge.com/minecraft/mc-mods/peaceful-hunger/files/7108487",
+  "proof": "https://github.com/Mods-For-Lupin-OLD/Peaceful-Hunger/blob/1d82299b0aed737cb4bab9f72c5817ea93917c1d/LICENSE",
+  "upstream_license": "Unlicense and CC0",
+  "source_commit": "89d71a6fbff72d918344a1d1d40b179be0e7dd55",
+  "shots": [
+    {
+      "id": "hungry",
+      "title": "On Peaceful, the food bar stays partly empty after exhaustion.",
+      "before": "full"
+    },
+    {
+      "id": "meal",
+      "title": "Eating a loaf restores food and takes one bread from the stack.",
+      "before": "hungry"
+    },
+    {
+      "id": "full",
+      "title": "The player starts the test with full health and food."
+    }
+  ],
+  "client_checks": 126,
+  "reference": "Peaceful Hunger 2.2.0",
+  "authors": "Jason13",
+  "summary": "Keep hunger, meals and food-based healing in Peaceful difficulty.",
+  "use": "Food drains in Survival and Adventure. Bring a meal on long trips. The gallery accelerates exhaustion with a temporary Hunger effect, then shows the player eating bread.",
+  "limit": "Starvation can kill by default, even on Peaceful. Set hunger_difficulty to 2 in config/peaceful-hunger.bcfg for the Normal cutoff.",
+  "credit": "The port uses the Unlicense. The original project's published Unlicense and the CC0 notice from its archive are documented separately. No upstream files are needed to play.",
+  "check": "After the exhaustion effect expired, food stayed down in Peaceful. A real use input consumed one of five bread and increased food."
+}

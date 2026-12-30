@@ -4,6 +4,26 @@ An unofficial server-side port of Jason13’s [Peaceful Hunger 2.2.0](https://ww
 
 **The default hunger difficulty is Hard in every world.** Starvation can kill a player on Peaceful, Easy or Normal too. Changing the world difficulty still controls mobs. To keep a health cutoff, choose hunger difficulty 1 or 2 below.
 
+<!-- release-gallery -->
+![On Peaceful, the food bar stays partly empty after exhaustion.](docs/media/hungry.png)
+
+[Download 0.1.0](https://github.com/FloorIsGround/marrow-peaceful-hunger/releases/tag/v0.1.0) · Server or single-player host · [Release checks](release/README.md)
+
+<details>
+<summary>More gameplay screenshots</summary>
+
+![Eating a loaf restores food and takes one bread from the stack.](docs/media/meal.png)
+
+Eating a loaf restores food and takes one bread from the stack.
+
+![The player starts the test with full health and food.](docs/media/full.png)
+
+The player starts the test with full health and food.
+
+</details>
+
+<!-- /release-gallery -->
+
 ## Playing
 
 - Survival and Adventure use normal exhaustion, saturation, meals and food-based healing. In Peaceful, running out of saturation can now cost food. The free Peaceful refill and healing are disabled by default.

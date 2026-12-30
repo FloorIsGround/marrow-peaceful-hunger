@@ -1,0 +1,17 @@
+{
+  "layers": [
+    {
+      "kind": "code",
+      "file": "peaceful-hunger-0.1.0.marrow",
+      "blake3": "ef4e5c7f4cf5f37b6aae92f9d620427dd728d735df4133b2a78c3288a6d4374f",
+      "size": 12222,
+      "entries": 9,
+      "sha256": "e04fd4221b9522b18484fc046228ae5016e895da0d86c4edfdbb639f5e2430d0"
+    }
+  ],
+  "gameplay_sha256": {
+    "hungry": "96100190c1421611f2cbfb9bae029db0184d86b6c3c5ec3d6180e4e82a15be05",
+    "meal": "eeda3c5a215f08fdbb0f50a7376c5d4e93560e7ce5f2be81d34dc1f670df8a20",
+    "full": "b7920f3628f0b9cb2a92fdd31172a41d67ff2c84f31ee1064926e7a03e04e672"
+  }
+}
